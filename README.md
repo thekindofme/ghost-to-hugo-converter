@@ -35,6 +35,10 @@ python3 ghost_to_hugo.py my-blog.ghost.2024-01-01.json ./content/posts
 python3 ghost_to_hugo.py /path/to/backup.json /path/to/hugo/content/blog
 ```
 
+Use a fresh output directory for each conversion. An existing filename or duplicate slug produces an error and leaves the existing file intact. The command exits with status 1 if any post fails to convert.
+
+Only published posts with public visibility (or older exports with no visibility field) are eligible for publication. Restricted posts are written as drafts. Keep the conversion directory private and review drafts before building with Hugo’s draft option. Internal tags are omitted. Posts with no Markdown body are reported as unsupported.
+
 ## Field Mapping
 
 The script maps Ghost post fields to Hugo front matter:
@@ -45,7 +49,7 @@ The script maps Ghost post fields to Hugo front matter:
 | `created_at` | `date` | ISO 8601 format |
 | `published_at` | `publishDate` | ISO 8601 format |
 | `updated_at` | `lastmod` | ISO 8601 format |
-| `status` | `draft` | `published` → `false`, others → `true` |
+| `status` | `draft` | `published` and public → `false`, others → `true` |
 | `slug` | `slug` | URL-safe identifier |
 | `meta_description` | `description` | SEO description |
 | Ghost tags | `tags` | Array of tag names |
