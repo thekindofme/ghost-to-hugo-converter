@@ -8,7 +8,7 @@ import json
 import os
 import re
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -34,9 +34,13 @@ def fix_markdown_headers(content):
 
 def convert_ghost_date(timestamp):
     """Convert Ghost timestamp to Hugo date format"""
-    # Ghost uses milliseconds since epoch
-    dt = datetime.fromtimestamp(timestamp / 1000)
-    return dt.strftime('%Y-%m-%dT%H:%M:%S%z')
+    if isinstance(timestamp, str):
+        dt = datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+    else:
+        dt = datetime.fromtimestamp(timestamp / 1000, timezone.utc)
+    return dt.isoformat()
 
 
 def get_post_tags(post_id, tags_data, posts_tags_data):
@@ -54,7 +58,7 @@ def get_post_tags(post_id, tags_data, posts_tags_data):
         for tag in tags_data:
             if tag.get('id') == tag_id:
                 tag_name = tag.get('name')
-                if tag_name:
+                if tag_name and tag.get('visibility', 'public') == 'public' and not tag_name.startswith('#'):
                     post_tags.append(tag_name)
                 break
     
@@ -67,32 +71,31 @@ def create_hugo_frontmatter(post, post_tags=None):
     frontmatter.append('---')
     
     # Title
-    frontmatter.append(f'title: "{post.get("title", "Untitled")}"')
+    frontmatter.append(f'title: {json.dumps(post.get("title") or "Untitled", ensure_ascii=False)}')
     
     # Dates
-    if 'created_at' in post:
+    if post.get('created_at') is not None:
         frontmatter.append(f'date: {convert_ghost_date(post["created_at"])}')
     if 'published_at' in post and post['published_at']:
         frontmatter.append(f'publishDate: {convert_ghost_date(post["published_at"])}')
-    if 'updated_at' in post:
+    if post.get('updated_at') is not None:
         frontmatter.append(f'lastmod: {convert_ghost_date(post["updated_at"])}')
     
     # Draft status
-    is_draft = post.get('status', 'published') != 'published'
+    is_draft = post.get('status') != 'published' or post.get('visibility', 'public') != 'public'
     frontmatter.append(f'draft: {str(is_draft).lower()}')
     
     # Slug
     if 'slug' in post:
-        frontmatter.append(f'slug: "{post["slug"]}"')
+        frontmatter.append(f'slug: {json.dumps(post["slug"], ensure_ascii=False)}')
     
     # Description/excerpt
     if 'meta_description' in post and post['meta_description']:
-        frontmatter.append(f'description: "{post["meta_description"]}"')
+        frontmatter.append(f'description: {json.dumps(post["meta_description"], ensure_ascii=False)}')
     
     # Tags
     if post_tags:
-        tags_yaml = ', '.join([f'"{tag}"' for tag in post_tags])
-        frontmatter.append(f'tags: [{tags_yaml}]')
+        frontmatter.append(f'tags: {json.dumps(post_tags, ensure_ascii=False)}')
     
     frontmatter.append('---')
     return '\n'.join(frontmatter)
@@ -101,7 +104,9 @@ def create_hugo_frontmatter(post, post_tags=None):
 def convert_post(post, output_dir, tags_data=None, posts_tags_data=None):
     """Convert a single Ghost post to Hugo markdown"""
     # Get the markdown content
-    content = post.get('markdown', '')
+    content = post.get('markdown')
+    if not isinstance(content, str):
+        raise ValueError('Post has no Markdown body to convert')
     
     # Fix markdown headers to ensure proper spacing
     content = fix_markdown_headers(content)
@@ -118,14 +123,14 @@ def convert_post(post, output_dir, tags_data=None, posts_tags_data=None):
     full_content = frontmatter + '\n\n' + content
     
     # Create filename based on title or slug
-    if 'slug' in post:
-        filename = post['slug'] + '.md'
-    else:
-        filename = sanitize_filename(post.get('title', 'untitled')) + '.md'
-    
-    # Write to file
+    slug = post.get('slug')
+    if slug and (not isinstance(slug, str) or '/' in slug or chr(92) in slug):
+        raise ValueError('Post slug must be a single filename component')
+    stem = slug or sanitize_filename(post.get('title') or 'untitled') or 'untitled'
+    filename = stem + '.md'
+
     output_path = os.path.join(output_dir, filename)
-    with open(output_path, 'w', encoding='utf-8') as f:
+    with open(output_path, 'x', encoding='utf-8') as f:
         f.write(full_content)
     
     return filename
@@ -232,6 +237,8 @@ def main():
     
     print(f"\nConversion complete! Converted {converted}/{len(posts)} posts")
     print(f"Output directory: {output_dir}")
+    if converted != len(posts):
+        sys.exit(1)
 
 
 if __name__ == '__main__':
